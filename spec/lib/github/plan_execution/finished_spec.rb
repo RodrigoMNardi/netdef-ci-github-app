@@ -24,6 +24,7 @@ describe Github::PlanExecution::Finished do
   let(:subscription) { create(:pull_request_subscription, target: check_suite.pull_request.github_pr_id) }
 
   before do
+    allow(Github::PlanExecution::HungExecution).to receive(:cancel_later)
     allow(File).to receive(:read).and_return('')
     allow(OpenSSL::PKey::RSA).to receive(:new).and_return(OpenSSL::PKey::RSA.new(2048))
     allow(Netrc).to receive(:read).and_return({ 'ci1.netdef.org' => %w[user password] })
@@ -243,6 +244,25 @@ describe Github::PlanExecution::Finished do
       it 'must returns error' do
         expect(pla_exec.finished).to eq([200, 'Finished'])
       end
+
+      it 'stops the hung execution in Bamboo' do
+        pla_exec.finished
+
+        expect(Github::PlanExecution::HungExecution).to have_received(:cancel_later).with(check_suite)
+      end
+    end
+
+    context 'when Bamboo no longer knows the hung check suite' do
+      let(:status) { 200 }
+      let(:body) { {} }
+      let(:payload) { { 'bamboo_ref' => check_suite.bamboo_ci_ref } }
+      let(:build_status) { { 'currentStage' => 'Build', 'message' => 'Stopped by Github' } }
+
+      it 'does not try to stop it' do
+        pla_exec.finished
+
+        expect(Github::PlanExecution::HungExecution).not_to have_received(:cancel_later)
+      end
     end
 
     context 'when receives a stopped check suite' do
@@ -382,6 +402,7 @@ describe Github::PlanExecution::Finished, 'lookup and Bamboo failures' do
 
   before do
     allow(Github::Check).to receive(:new).and_return(github_check)
+    allow(Github::PlanExecution::HungExecution).to receive(:cancel_later)
   end
 
   describe 'check suite lookup' do
@@ -421,6 +442,12 @@ describe Github::PlanExecution::Finished, 'lookup and Bamboo failures' do
 
       it 'finishes the suite without raising' do
         expect(finished.finished).to eq([200, 'Finished'])
+      end
+
+      it 'still tries to stop it in Bamboo' do
+        finished.finished
+
+        expect(Github::PlanExecution::HungExecution).to have_received(:cancel_later).with(check_suite)
       end
     end
   end

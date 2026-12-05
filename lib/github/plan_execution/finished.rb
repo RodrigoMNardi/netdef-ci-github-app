@@ -23,6 +23,7 @@
 require_relative '../../slack_bot/slack_bot'
 require_relative '../../github/build/action'
 require_relative '../../github/build/summary'
+require_relative 'hung_execution'
 
 module Github
   module PlanExecution
@@ -59,6 +60,7 @@ module Github
 
         return [200, 'Still running'] if !@hanged and in_progress?(build_status)
 
+        HungExecution.cancel_later(@check_suite) if hung?(build_status)
         check_stages
         clear_deleted_jobs
         update_all_stages
@@ -158,7 +160,21 @@ module Github
       def ci_hanged?(build_status)
         return true if ci_stopped?(build_status)
 
+        over_time?(build_status)
+      end
+
+      # Bamboo still runs a build that has taken twice its expected time.
+      def over_time?(build_status)
         build_status.dig('progress', 'percentageCompleted').to_f >= 2.0
+      end
+
+      # Closed as hung by TimeoutExecution (no update for 2h) or by the WatchDog (over time): Bamboo may still run it.
+      # A build Bamboo no longer knows (ci_stopped?) has nothing to stop.
+      def hung?(build_status)
+        return @hanged unless build_status.is_a?(Hash)
+        return false if ci_stopped?(build_status)
+
+        @hanged or over_time?(build_status)
       end
 
       ##
